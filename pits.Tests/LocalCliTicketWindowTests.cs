@@ -72,10 +72,19 @@ public sealed class LocalCliTicketWindowTests : IDisposable
 		MasterFlagFile.TicketDuration = TimeSpan.FromMinutes(5);
 		CreatePit("Person", "RetainedPerson");
 
-		var run = RunPits("export", "Person", "-n", "-r", root.FullPath, "--json", option);
+		var export = RunPits("export", "Person", "-n", "-r", root.FullPath, "--json", option);
+		Assert.Equal(0, export.exitCode);
+		var directory = root / "Person";
+		Assert.Empty(PitsProcessFlags(directory));
+		Assert.False(new MasterFlagFile(directory, "Master").Exists());
+
+		var run = RunPits("seed", "Person", "--source", WriteSeed("AddedPerson", "Seed"),
+			"-n", "-r", root.FullPath, option);
 
 		Assert.Equal(0, run.exitCode);
-		Assert.Contains(PitsProcessFlags(root / "Person"), flag => !flag.IsExpired);
+		var flag = Assert.Single(PitsProcessFlags(directory));
+		Assert.True(ProcessFlagFile.IsProcessWindowActive(directory, flag.Name));
+		Assert.StartsWith($"Returned|{flag.Name}|", new MasterFlagFile(directory, "Master").ReadAllText());
 	}
 
 	[Fact]
@@ -97,6 +106,30 @@ public sealed class LocalCliTicketWindowTests : IDisposable
 	}
 
 	[Fact]
+	public void CliSeedPublishesChangesWhileApiHoldsTheLocalTicket()
+	{
+		CreatePit("Activity", "Original");
+		var directory = root / "Activity";
+		using var api = new Pit(directory, subscriber: "AfricaStage.Api", readOnly: false);
+#pragma warning disable RAI018 // Hold the test writer between claim and save so a second OS process encounters a real held ticket.
+		Assert.True(api.TryAcquireMaster().Acquired);
+#pragma warning restore RAI018
+		var held = api.MasterFlag().ReadAllText();
+		Assert.StartsWith($"Held|{api.ExactProcessIdentity}|", held);
+		var canonical = new TextFile(api.JsonFile.FullName);
+		var before = canonical.ReadAllText();
+
+		var run = RunPits("seed", "Activity", "--source", WriteSeed("CliActivity", "Seed"), "-r", root.FullPath, "-n");
+
+		Assert.Equal(0, run.exitCode);
+		Assert.Equal(held, api.MasterFlag().ReadAllText());
+		Assert.Equal(before, canonical.ReadAllText());
+		Assert.Contains(directory.EnumerateFiles("*.json"), file =>
+			ChangeFile.IdentityOf(file.Name)?.StartsWith($"{Environment.MachineName}-pits-", StringComparison.Ordinal) == true
+			&& new TextFile(file.FullName).ReadAllText().Contains("CliActivity", StringComparison.Ordinal));
+	}
+
+	[Fact]
 	public void PitsCliAndApiOnSameMachine_WriteCanonicalOrChangeFilesAccordingToTicketOwner()
 	{
 		MasterFlagFile.TicketDuration = TimeSpan.FromMinutes(5);
@@ -111,50 +144,31 @@ public sealed class LocalCliTicketWindowTests : IDisposable
 			var initialItem = new PitItem("ApiInitialActivity");
 			initialItem.SetProperty(new { Source = "AfricaStage.Api", Phase = "Startup" });
 			apiPit.Add(initialItem);
-			apiPit.Save(force: true);
+			Assert.Equal(PitSaveOutcome.Wrote, apiPit.SaveWithOutcome(force: true).Outcome);
+			var master = apiPit.MasterFlag();
+			var returned = master.ReadAllText();
+			Assert.StartsWith($"Returned|{apiExactIdentity}|", returned);
 
-			Assert.Equal(apiExactIdentity, apiPit.MasterFlag().Originator);
-
-			var expiredTicketTime = DateTimeOffset.UtcNow - MasterFlagFile.TicketDuration - TimeSpan.FromSeconds(10);
-			apiPit.MasterFlag().Update(expiredTicketTime, originator: apiExactIdentity);
-			Assert.True(apiPit.MasterFlag().IsExpired);
-
-			// A REAL separate CLI process claims the expired lease with its exact PID.
-			var firstSeed = WriteSeed("CliSeededActivity", "Seed");
-			var firstRun = RunPits("-n", "-s", firstSeed, "-r", root.FullPath, "Activity");
-			Assert.Equal(0, firstRun.exitCode);
-
-			var masterAfterCli = new MasterFlagFile(activityPath, "Master");
-			Assert.StartsWith(cliParticipantPrefix, masterAfterCli.Originator);
-			Assert.False(masterAfterCli.IsExpired);
-
+			// During its own cooldown the API publishes changes and leaves the returned ticket intact.
 			var shutdownItem = new PitItem("ApiShutdownFlushActivity");
 			shutdownItem.SetProperty(new { Source = "AfricaStage.Api", Phase = "Shutdown" });
 			apiPit.Add(shutdownItem);
-			apiPit.Save();
+			Assert.Equal(PitSaveOutcome.PublishedAsChanges, apiPit.SaveWithOutcome().Outcome);
+			Assert.Equal(returned, master.ReadAllText());
+			Assert.Contains(apiPit.PitDir.EnumerateFiles("*.json"),
+				file => ChangeFile.IdentityOf(file.Name) == apiExactIdentity);
+			var canonicalFile = new TextFile(apiPit.JsonFile.FullName);
+			Assert.DoesNotContain("ApiShutdownFlushActivity", canonicalFile.ReadAllText());
 
-			// The API process must not inherit the CLI's valid lease: change files only.
-			Assert.StartsWith(cliParticipantPrefix, apiPit.MasterFlag().Originator);
-			var changeFiles = apiPit.PitDir.EnumerateFiles("*.json")
-				.Where(f => f.Name != apiPit.JsonFile.Name)
-				.ToList();
-			Assert.Contains(changeFiles, file => ChangeFile.IdentityOf(file.Name) == apiExactIdentity);
-
-			var canonicalBeforeMerge = new TextFile(apiPit.JsonFile.FullName).ReadAllText();
-			Assert.Contains("CliSeededActivity", canonicalBeforeMerge);
-			Assert.DoesNotContain("ApiShutdownFlushActivity", canonicalBeforeMerge);
-
-			// A second CLI process (new PID, same stable participant) inherits the lease —
-			// the previous CLI released its window on disposal — and folds the changes in.
-			var secondSeed = WriteSeed("CliMergeTriggerActivity", "MergeTrigger");
-			var secondRun = RunPits("-n", "-s", secondSeed, "-r", root.FullPath, "Activity");
-			Assert.Equal(0, secondRun.exitCode);
-
-			var canonicalAfterMerge = new TextFile(apiPit.JsonFile.FullName).ReadAllText();
-			Assert.Contains("ApiInitialActivity", canonicalAfterMerge);
-			Assert.Contains("CliSeededActivity", canonicalAfterMerge);
-			Assert.Contains("ApiShutdownFlushActivity", canonicalAfterMerge);
-			Assert.Contains("CliMergeTriggerActivity", canonicalAfterMerge);
+			// A separate process can immediately claim the returned local ticket and merge the change.
+			var seed = WriteSeed("CliSeededActivity", "Seed");
+			var run = RunPits("-n", "-s", seed, "-r", root.FullPath, "Activity");
+			Assert.Equal(0, run.exitCode);
+			Assert.StartsWith($"Returned|{cliParticipantPrefix}", master.ReadAllText());
+			var canonical = canonicalFile.ReadAllText();
+			Assert.Contains("ApiInitialActivity", canonical);
+			Assert.Contains("CliSeededActivity", canonical);
+			Assert.Contains("ApiShutdownFlushActivity", canonical);
 		}
 		finally
 		{
@@ -191,9 +205,8 @@ public sealed class LocalCliTicketWindowTests : IDisposable
 		pit.Save(force: true);
 	}
 
-	private static List<MasterFlagFile> PitsProcessFlags(RaiPath pitPath) =>
+	private static List<RaiFile> PitsProcessFlags(RaiPath pitPath) =>
 		pitPath.EnumerateFiles($"{Environment.MachineName}-pits-*.flag")
-			.Select(file => new MasterFlagFile(file.Path, file.Name))
 			.ToList();
 
 	private static (int exitCode, string output) RunPits(params string[] args)

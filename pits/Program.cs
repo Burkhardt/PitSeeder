@@ -85,7 +85,7 @@ public static class Messages
 		new("--json", Json ? Icons.Success : Icons.NotAvailable, "export to stdout (for piping to jq, grep, etc.)"),
 		new("--at", Icons.Info, "project export history at an offset-explicit ISO-8601 timestamp"),
 		new("--wwwa", Wwwa ? Icons.Success : Icons.NotAvailable, "operate on all 4 pits (Person, Object, Place, Activity)"),
-		new("-w, --window", Icons.Info, "keep the activity window until timeout"),
+		new("-w, --window", Icons.Info, "keep a write claim’s activity window until timeout"),
 		new("-x, --id-exists", Icons.Info, "seed only: require every ID to exist in living state"),
 		new("--patch", Icons.Info, "alias for --id-exists"),
 		new($"{Icons.Info} PitName", Icons.File, PitNameDescription()),

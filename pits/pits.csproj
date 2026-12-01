@@ -14,7 +14,7 @@
 		<RepositoryUrl>https://github.com/Burkhardt/PitSeeder.git</RepositoryUrl>
 		<RepositoryType>git</RepositoryType>
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
-		<PackageReleaseNotes>CR081: report written and unchanged source entries only after required local persistence; propagate seed disposal failures and preserve strict batch validation.</PackageReleaseNotes>
+		<PackageReleaseNotes>--window retains the activity flag from a write claim. Read-only exports leave flags untouched. Rejected strict patches leave missing pit directories absent.</PackageReleaseNotes>
 		<OutputType>Exe</OutputType>
 		<TargetFramework>net10.0</TargetFramework>
 		<ImplicitUsings>enable</ImplicitUsings>

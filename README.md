@@ -107,7 +107,7 @@ pits maintain (<PitName> | --wwwa) [--apply] [--archive-events] [--json] [global
 | `-b`, `--debug` | Enable debug output |
 | `-r`, `--pitroot` | Root directory containing pits; when used with `-c`, this is relative to the configured cloud root |
 | `-c`, `--cloud` | Cloud provider name (looks up root in `~/.config/RAIkeep.json5`) |
-| `-w`, `--window` | Keep this CLI process activity window until timeout |
+| `-w`, `--window` | Keep the activity window from a write claim until timeout |
 
 `--source` belongs to `seed`; `--out-dir` and `--at` belong to `export`; `--machine` and
 `--level` belong to `audit`. `--json` is available on `export`, `audit`, and `maintain`.
@@ -244,7 +244,7 @@ syntax is preferred for new scripts. The `5.x.x` line will require subcommands.
 
 ## Process-window lifecycle
 
-Finite `pits` commands dispose their pits through JsonPit's durability boundary by default after normal completion and when execution unwinds through an exception: accepted fragments are exported as collision-safe change files before the process activity window is released. Ctrl+C and process exit also attempt this cleanup. Use `-w` / `--window` when the activity window should remain until timeout. The previous `--retain-window` spelling remains accepted for compatibility.
+Finite `pits` commands dispose their pits through JsonPit's durability boundary by default after normal completion and when execution unwinds through an exception: accepted fragments are exported as collision-safe change files before the process activity window is released. Ctrl+C and process exit also attempt this cleanup. Use `-w` / `--window` to keep an activity window created by a write claim until timeout. Read-only exports create no activity window, including with this option. The previous `--retain-window` spelling remains accepted for compatibility.
 
 Each invocation uses `{MachineName}-pits-{PID}.flag`. Release succeeds only while the flag content still identifies that OS process, then removes that exact file through `RaiFile.rm()` (including the cloud disappearance wait). Another process's activity flag cannot be released. A crash or forced termination can still leave its flag for TTL-based inspection and explicit maintenance pruning.
 
