@@ -62,9 +62,9 @@ public static class Messages
 	private const string Green = "32";
 	private static readonly string[] CommandHelp =
 	[
-		"pits get <PitName> <ItemId> [--at <ts>] [--select <path>] [--with-deleted]",
-		"pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json] [--jq <expr>]",
-		"pits history <PitName> <ItemId> [--jq <expr>]",
+		"pits get (<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted]",
+		"pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json]",
+		"pits history <PitName> <ItemId>",
 		"pits list -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
 		"pits seed <PitName> --source <file|-> [-x|--id-exists|--patch] (alias: add)",
 		"pits export (<PitName>|--wwwa) (--out-dir <dir>|--json) [--at <ISO-8601 timestamp>]",
@@ -292,9 +292,9 @@ public static class Messages
 		foreach (var line in FormatHelp(includeWwwaStatus, HelpUsesColor))
 			Console.WriteLine(line);
 	}
-	internal static void WriteCommandHelpLine(string line)
+	internal static void WriteCommandHelpRows(IEnumerable<CliHelpStyle.Row> rows)
 	{
-		Console.WriteLine(HelpSyntax.Format(line, Cyan, HelpUsesColor));
+		foreach (var line in CliHelpStyle.Rows(rows, HelpUsesColor)) Console.WriteLine(line);
 	}
 
 }
@@ -894,32 +894,45 @@ internal static class Program
 
 	private static int RunGetCommand(string[] args)
 	{
-		var values = GlobalValueOptions.Concat(["--at", "--select"]).ToHashSet();
-		var allowed = values.Concat(GlobalSwitchOptions).Append("--with-deleted").ToHashSet();
+		var values = GlobalValueOptions.Concat(["--at", "--where", "--select"]).ToHashSet();
+		var allowed = values.Concat(GlobalSwitchOptions).Concat(["--with-deleted", "--wwwa"]).ToHashSet();
 		var positional = ValidateCommandTokens(args, allowed, values);
-		if (positional.Count != 2 || positional.Any(string.IsNullOrWhiteSpace))
-			throw new ArgumentException("get requires <PitName> <ItemId>.");
+		var wwwa = HasOption(args, "--wwwa");
+		if (wwwa ? positional.Count != 0 : positional.Count is < 1 or > 2)
+			throw new ArgumentException("get requires <PitName> [<ItemId>] or --wwwa.");
+		var id = positional.ElementAtOrDefault(1);
+		var where = ParamValue(args, "--where");
+		if (id is not null && where is not null)
+			throw new ArgumentException("get accepts either an ItemId or --where.");
 		var at = ParamValue(args, "--at") is { } timestamp ? ParseProjectionTimestamp(timestamp) : DateTimeOffset.MaxValue;
-		var selector = ParamValue(args, "--select");
-		var name = positional[0];
-		var file = new PitFile(ResolveQueryRoot(args) / name, name);
-		if (!file.Exists()) throw new ArgumentException($"Pit '{name}' does not exist.");
-		using var pit = new Pit(file.Path, subscriber: CliSubscriber, readOnly: true, unflagged: true);
-		JToken result = pit.GetAt(positional[1], at, withDeleted: HasOption(args, "--with-deleted"))
-			?? throw new ArgumentException($"No item '{positional[1]}' in '{name}' at the requested time.");
-		if (selector is not null)
+		var includeDeleted = HasOption(args, "--with-deleted");
+		var matches = ItemQuery.Predicate(where);
+		var select = ItemQuery.Projection(ParamValue(args, "--select"));
+		var root = ResolveQueryRoot(args);
+
+		JToken ReadPit(string name)
 		{
-			if (string.IsNullOrWhiteSpace(selector)) throw new ArgumentException("--select requires a JSON path.");
-			try
+			var file = new PitFile(root / name, name);
+			if (!file.Exists())
 			{
-				result = result.SelectToken(selector, errorWhenNoMatch: true)
-					?? throw new ArgumentException($"No value matches '{selector}'.");
+				if (wwwa) return new JArray();
+				throw new ArgumentException($"Pit '{name}' does not exist.");
 			}
-			catch (JsonException ex)
+			using var pit = new Pit(file.Path, subscriber: CliSubscriber, readOnly: true, unflagged: true);
+			JObject? Project(string key)
 			{
-				throw new ArgumentException($"Invalid selection '{selector}': {ex.Message}", ex);
+				var item = pit.GetAt(key, at, includeDeleted);
+				if (item is null) return null;
+				return new JObject(item) { ["Modified"] = item.Modified.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) };
 			}
+			if (id is not null)
+				return select(Project(id) ?? throw new ArgumentException($"No item '{id}' in '{name}' at the requested time."));
+			return new JArray(pit.HistoricItems.Keys.Order(StringComparer.Ordinal)
+				.Select(Project).OfType<JObject>().Where(matches).Select(select));
 		}
+
+		var result = wwwa ? new JObject(Messages.WwwaFiles.Select(name => new JProperty(name, ReadPit(name))))
+			: ReadPit(positional[0]);
 		Console.WriteLine(result.ToString(Formatting.Indented));
 		return 0;
 	}
@@ -927,7 +940,7 @@ internal static class Program
 	private static int RunQuery(string command, string[] args)
 	{
 		var history = command == "history";
-		var values = GlobalValueOptions.Concat(history ? new[] { "--jq" } : new[] { "--jq", "-p", "--property", "--at" }).ToHashSet();
+		var values = GlobalValueOptions.Concat(history ? Array.Empty<string>() : new[] { "-p", "--property", "--at" }).ToHashSet();
 		var allowed = values.Concat(GlobalSwitchOptions).ToHashSet();
 		if (!history) allowed.UnionWith(["-i", "--ignore-case", "-e", "--regex", "--with-deleted", "--json"]);
 		var positional = ValidateCommandTokens(args, allowed, values);
@@ -942,8 +955,7 @@ internal static class Program
 			TimeSpan.FromSeconds(2));
 		var at = ParamValue(args, "--at") is { } timestamp ? ParseProjectionTimestamp(timestamp) : DateTimeOffset.MaxValue;
 		var property = ParamValue(args, "-p", "--property");
-		var filter = ParamValue(args, "--jq");
-		var json = history || filter is not null || HasOption(args, "--json");
+		var json = history || HasOption(args, "--json");
 		foreach (var file in files)
 		{
 			using var pit = new Pit(file, subscriber: CliSubscriber, readOnly: true);
@@ -967,13 +979,6 @@ internal static class Program
 				if (json) result.Add(record);
 				else Console.WriteLine($"[{file.Name} : {id}] {record["Name"] ?? id}");
 			}
-		}
-		if (filter is not null)
-		{
-			var jq = new RaiSystem("jq", new[] { filter }) { StandardInput = result.ToString() }.ExecResult();
-			Console.Write(jq.StandardOutput);
-			Console.Error.Write(jq.StandardError);
-			return jq.ExitCode;
 		}
 		if (json) Console.WriteLine(result.ToString(Formatting.Indented));
 		return 0;
@@ -1393,63 +1398,143 @@ internal static class Program
 
 	private static void WriteCommandHelp(string command)
 	{
-		var lines = command switch
+		static CliHelpStyle.Row Text(string value) => new(value, "", "");
+		static CliHelpStyle.Row Argument(string name, string description) => new(name, Icons.File.ToString(), description);
+		static CliHelpStyle.Row Option(string name, string description) => new(name, Icons.Info.ToString(), description);
+		CliHelpStyle.Row[] rows = command switch
 		{
-			"get" => new[] {
-				"Usage: pits get <PitName> <ItemId> [--at <ts>] [--select <path>] [--with-deleted]",
-				"Read one item as JSON. --at accepts an ISO-8601 timestamp with Z or a numeric offset.",
-				"--select returns one JSON value by path, e.g. .Email or .Contacts[0].Email.",
-				"--with-deleted includes an item deleted at the selected time."
-			},
-			"grep" => new[] { "Usage: pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json] [--jq <expr>]" },
-			"history" => new[] { "Usage: pits history <PitName> <ItemId> [--jq <expr>]" },
-			"seed" or "add" => new[]
-			{
-				"Usage: pits seed <PitName> --source <file|-> [-x|--id-exists|--patch] [global options]",
-				"       pits seed --wwwa --source <directory> [global options]",
-				"seed/add merges supplied properties. Omitted properties are preserved. Use del-prop to remove a property.",
-				"-x, --id-exists, --patch    reject missing or tombstoned IDs before opening the Pit for write."
-			},
-			"list" or "ls" => new[]
-			{
-				"Usage: pits list -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
-				"       pits ls -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
-				"Lists pits with their cloud and resolved-directory provenance. Without -c, a tenant name scans configured DefaultCloudOrder; a local path remains local.",
-				"-a, --all reports every configured cloud, including clouds with no pits. -l, --long adds size and modification time; -la and -al combine both."
-			},
-			"export" => new[]
-			{
-				"Usage: pits export (<PitName>|--wwwa) (--out-dir <dir>|--json) [--at <ISO-8601 timestamp>] [global options]",
-				"Exports one pit or a resolved WWWA projection to files or standard output.",
-				"--at requires Z or a numeric UTC offset and emits the CR017 _export/data envelope."
-			},
-			"audit" => new[]
-			{
-				"Usage: pits audit (<PitName>|--wwwa) [--machine <all|local|name>] [--level <severity>] [--json] [global options]",
-				"Reads durable events without opening a Pit or creating coordination artifacts."
-			},
-			"delete-property" or "del-prop" => new[]
-			{
-				"Usage: pits delete-property <PitName> <ItemId> <PropertyPath> [global options]",
-				"Alias: del-prop. Appends a property tombstone; PropertyPath accepts dot notation such as What.Chat."
-			},
-			"delete-item" or "del" => new[]
-			{
-				"Usage: pits delete-item <PitName> <ItemId> [global options]",
-				"Alias: del. Appends an item tombstone so projected reads and exports omit the item."
-			},
-			"maintain" => new[]
-			{
-				"Usage: pits maintain (<PitName>|--wwwa) [--apply] [--archive-events] [--json] [global options]",
-				"       [--prune-process-flags --older-than <duration>] [--repair-legacy-extensions]",
-				"--archive-events previews the immutable same-directory archive; add --apply to create it and retire validated loose copies.",
-				"Reports restart-safe change/receipt cleanup; --apply performs only explicitly authorized maintenance."
-			},
-			_ => Array.Empty<string>()
+			"get" =>
+			[
+				Text("Usage: pits get (<PitName> [<ItemId>]|--wwwa) [options]"),
+				Text("Read an item or query the projected collection as JSON."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit to read"),
+				Argument("ItemId", "Exact item ID; omit for a collection"),
+				Text("Options:"),
+				Option("--wwwa", "Group results by WWWA pit"),
+				Option("--where <predicate>", "Filter items, e.g. Address.Zip == '8001'"),
+				Option("--select <paths>", "Select a value or comma-separated fields, e.g. Id,Address.Zip"),
+				Option("--at <timestamp>", "Read at an offset-explicit ISO-8601 timestamp"),
+				Option("--with-deleted", "Include tombstoned items")
+			],
+			"grep" =>
+			[
+				Text("Usage: pits grep <pattern> [<target>] [options]"),
+				Text("Ripgrep-style living state semantic search across pits."),
+				Text("Arguments:"),
+				Argument("pattern", "Text or regex to match"),
+				Argument("target", "Pit name, file path, or tenant root (default: current directory)"),
+				Text("Options:"),
+				Option("-i, --ignore-case", "Case-insensitive search"),
+				Option("-e, --regex", "Treat pattern as regex"),
+				Option("-p, --property <path>", "Scope search to a specific property path"),
+				Option("--at <timestamp>", "Project state as of ISO-8601 timestamp"),
+				Option("--json", "Output JSON stream for piping to jq"),
+				Option("--with-deleted", "Include tombstoned entities")
+			],
+			"history" =>
+			[
+				Text("Usage: pits history <PitName> <ItemId> [options]"),
+				Text("Dump immutable fragment history for an entity."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path"),
+				Argument("ItemId", "Entity ID")
+			],
+			"list" or "ls" =>
+			[
+				Text("Usage: pits list -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]"),
+				Text("       pits ls -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]"),
+				Text("Aliases: ls"),
+				Text("Discover pits beneath the selected tenant or directory."),
+				Text("Options:"),
+				Option("-a, --all", "Search all configured clouds"),
+				Option("-l, --long", "Show size and modification time")
+			],
+			"seed" or "add" =>
+			[
+				Text("Usage: pits seed (<PitName>|--wwwa) --source <file|-> [--id-exists] [--patch] [options]"),
+				Text("Aliases: add"),
+				Text("seed/add merges supplied properties. Omitted properties are preserved. Use del-prop to remove a property."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path"),
+				Argument("source", "Source file or '-' for stdin"),
+				Text("Options:"),
+				Option("-s, --source <file>", "Source file for import (JSON or JSON5)"),
+				Option("-x, --id-exists", "seed only: require every ID to exist in living state"),
+				Option("--patch", "Alias for --id-exists"),
+				Option("--wwwa", "Seed the four WWWA pits from a source directory.")
+			],
+			"delete-item" or "del" =>
+			[
+				Text("Usage: pits delete-item <PitName> <ItemId> [options]"),
+				Text("Aliases: del"),
+				Text("Tombstone an entity."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path"),
+				Argument("ItemId", "Entity ID to tombstone")
+			],
+			"delete-property" or "del-prop" =>
+			[
+				Text("Usage: pits delete-property <PitName> <ItemId> <PropertyPath> [options]"),
+				Text("Aliases: del-prop"),
+				Text("Tombstone a property path."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path"),
+				Argument("ItemId", "Entity ID"),
+				Argument("PropertyPath", "Dot-delimited property path (e.g. What.Chat)")
+			],
+			"export" =>
+			[
+				Text("Usage: pits export (<PitName>|--wwwa) (--out-dir <dir>|--json) [--at <ISO-8601 timestamp>] [options]"),
+				Text("Export entities as JSON array."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path"),
+				Text("Options:"),
+				Option("--out-dir <dir>", "Write <PitName>.json into this directory"),
+				Option("--json", "Write JSON to stdout"),
+				Option("--wwwa", "Export all four WWWA pits with resolved references"),
+				Option("--at <timestamp>", "Project state as of timestamp")
+			],
+			"maintain" =>
+			[
+				Text("Usage: pits maintain (<PitName>|--wwwa) [--apply] [--prune-process-flags --older-than <dur>] [--repair-legacy-extensions] [--archive-events] [--json] [options]"),
+				Text("Inspect or reconcile changes, receipts, expired process flags, and event archives."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path (optional if --wwwa is used)"),
+				Text("Options:"),
+				Option("--wwwa", "Maintain all four WWWA pits (Person, Object, Place, Activity)"),
+				Option("--apply", "Apply mutations (default is report-only preview)"),
+				Option("--prune-process-flags", "Prune expired process activity flags (requires --apply and --older-than)"),
+				Option("--older-than <dur>", "Duration threshold for flag pruning (e.g. 01:00:00, 7.00:00:00)"),
+				Option("--repair-legacy-extensions", "Repair legacy event extensions (requires --apply)"),
+				Option("--archive-events", "Archive loose event files into immutable archives"),
+				Option("--json", "Output maintenance report as JSON")
+			],
+			"audit" =>
+			[
+				Text("Usage: pits audit (<PitName>|--wwwa) [--machine <all|local|name>] [--level <severity>] [--json] [options]"),
+				Text("Read-only audit of durable JsonPit recovery events without acquiring leases or flags."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name or file path (optional if --wwwa is used)"),
+				Text("Options:"),
+				Option("--wwwa", "Audit all four WWWA pits (Person, Object, Place, Activity)"),
+				Option("--machine <name>", "Filter events by originating machine ('all', 'local', or machine name)"),
+				Option("--level <severity>", "Minimum severity level filter (default: Trace)"),
+				Option("--json", "Output audit events as JSON array")
+			],
+			_ => []
 		};
-		foreach (var line in lines)
-			Messages.WriteCommandHelpLine(line);
-		Messages.WriteCommandHelpLine("Global options: -r|--pitroot, -c|--cloud, -b|--debug, -n|--nologo, -w|--window");
+		Messages.WriteCommandHelpRows([
+			.. rows,
+			Text("Global options:"),
+			new("-c, --cloud <name>", Icons.Folder.ToString(), "", Messages.CloudProviderOptions()),
+			new("-r, --pitroot <tenant>", Icons.Folder.ToString(), "root folder or tenant"),
+			Option("-w, --window", "keep a write claim’s activity window until timeout"),
+			Option("-b, --debug", "enable debug output"),
+			new("-n, --nologo", Icons.Banner.ToString(), "do not display the banner"),
+			new("-h, --help", Icons.Help.ToString(), "print command usage"),
+			Option("-v, --version", "print version info")
+		]);
 	}
 	#region Helpers for argument parsing
 	private static readonly string[] SwitchesWithValues = { "-s", "--source", "-r", "--pitroot", "-e", "--export", "-c", "--cloudprovider", "--cloud", "--event-machine", "--event-level", "--at", "--older-than" };

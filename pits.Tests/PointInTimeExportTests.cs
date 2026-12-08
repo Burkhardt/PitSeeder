@@ -58,6 +58,51 @@ public sealed class PointInTimeExportTests : IDisposable
 	}
 
 	[Fact]
+	public void GetFiltersAtTheCutoffBeforeProjectingNestedFields()
+	{
+		WriteHistoricalPit("Person",
+			Fragment("Max", T1, ("Email", "first"), ("Address", new JObject { ["Zip"] = "8001" })),
+			Fragment("Max", T2, ("Email", "last")), Fragment("Other", T1, ("Name", "Other")));
+		var run = RunPits("get", "Person", "--where", "Email == 'first' && Address.Zip == '8001'",
+			"--select", "Id, Email, Address.Zip", "--at", T1.ToString("O"), "-r", root.FullPath);
+		Assert.Equal(0, run.exitCode);
+		var item = Assert.Single(CliOutputJson.Parse<JArray>(run.output));
+		Assert.Equal("Max", (string?)item["Id"]);
+		Assert.Equal("first", (string?)item["Email"]);
+		Assert.Equal("8001", (string?)item["Address"]!["Zip"]);
+		var now = RunPits("get", "Person", "--where", "Email == 'first'", "-r", root.FullPath);
+		Assert.Empty(CliOutputJson.Parse<JArray>(now.output));
+		var all = RunPits("get", "--wwwa", "--select", ".Address.Zip", "-r", root.FullPath);
+		var groups = CliOutputJson.Parse<JObject>(all.output);
+		Assert.Equal(new[] { "8001", null }, groups["Person"]!.Values<string>());
+		Assert.Empty(groups["Place"]!);
+		Assert.Equal(1, RunPits("get", "Person", "Max", "--where", "Id == 'Max'", "-r", root.FullPath).exitCode);
+	}
+
+	[Theory]
+	[InlineData("Name contains 'ax' && Name startswith \"M\"", true)]
+	[InlineData("Age >= 42 and (Age < 43 || !Active == true)", true)]
+	[InlineData("Age > 42 or not (Age <= 42)", false)]
+	[InlineData("Missing.Zip == null && Active != 1", true)]
+	[InlineData("Missing.Zip < 1 || Age == '42'", false)]
+	[InlineData("Age == 42.0", true)]
+	public void WhereEvaluatesTypedPredicates(string expression, bool expected)
+	{
+		var item = new JObject { ["Name"] = "Max", ["Age"] = 42, ["Active"] = true };
+		Assert.Equal(expected, ItemQuery.Predicate(expression)(item));
+	}
+
+	[Theory]
+	[InlineData("Age + 1")]
+	[InlineData("Age > 0 trailing")]
+	[InlineData("(Age > 0")]
+	[InlineData("Id == call()")]
+	public void WhereRejectsMalformedExpressions(string expression)
+	{
+		Assert.Throws<ArgumentException>(() => ItemQuery.Predicate(expression));
+	}
+
+	[Fact]
 	public void SinglePitJson_AtCutoff_UsesNativeHistoryAndEmitsEnvelope()
 	{
 		WriteHistoricalPit(

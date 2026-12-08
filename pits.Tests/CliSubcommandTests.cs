@@ -33,6 +33,20 @@ public sealed class CliSubcommandTests : IDisposable
 	}
 
 	[Fact]
+	public void GrepShortRegexIsScopedToGrepAndJqIsRetired()
+	{
+		CreatePit(root / "Object", "Shows", "First show");
+		var run = RunPits("grep", "^Shows$", "Object", "-e", "-p", "Id", "-r", root.FullPath, "--json");
+		Assert.Equal(0, run.exitCode);
+		Assert.Equal("Shows", (string?)Assert.Single(CliOutputJson.Parse<JArray>(run.output))["Id"]);
+		foreach (var verb in new[] { "grep", "history", "get" })
+			Assert.NotEqual(0, RunPits(verb, "Object", "Shows", "--jq", ".", "-r", root.FullPath).exitCode);
+		var help = RunPits("grep", "-e", "-h");
+		Assert.Contains("Treat pattern as regex", help.output);
+		Assert.DoesNotContain("--export", help.output);
+	}
+
+	[Fact]
 	public void MissingConfigurationDiagnostic_DirectsOperatorToAmafu()
 	{
 		Assert.Equal(

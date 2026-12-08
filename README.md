@@ -304,12 +304,12 @@ Output:
 Use `get` with an exact item ID. By default it prints the current item as JSON.
 Use `--at` to read the projection at an offset-explicit ISO-8601 timestamp.
 Use `--select` with a single JSON path to return a field, nested object, or
-array element. Selection runs in-process using Json.NET LINQ to JSON. A
-missing item or a path that fails to identify one value returns a nonzero
-exit status. Add `--with-deleted` to include an item tombstone.
+array element. Selection runs in-process using Json.NET LINQ to JSON. A missing item returns exit 1. An absent selected path yields JSON null.
+Omit the ID to read a collection, optionally filtered by a predicate. Add `--with-deleted` to include an item tombstone.
 
 ```sh
 pits get Person Max -r ./tenant
+pits get Person -r ./tenant --where "Address.Zip == '8001'" --select Id,Email,Address.Zip
 pits get Person Max -r ./tenant --at 2026-12-01T10:00:00Z --select '.Contacts[0].Email'
 ```
 
