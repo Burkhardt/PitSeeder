@@ -62,6 +62,7 @@ public static class Messages
 	private const string Green = "32";
 	private static readonly string[] CommandHelp =
 	[
+		"pits get <PitName> <ItemId> [--at <ts>] [--select <path>] [--with-deleted]",
 		"pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json] [--jq <expr>]",
 		"pits history <PitName> <ItemId> [--jq <expr>]",
 		"pits list -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
@@ -119,7 +120,7 @@ public static class Messages
 		var lines = new List<string>
 		{
 			FormatRow(new("Commands:", Icons.Info,
-				"list, seed, export, grep, history, audit, delete-property, delete-item, maintain"))
+				"list, get, seed, export, grep, history, audit, delete-property, delete-item, maintain"))
 		};
 		foreach (var command in CommandHelp)
 			lines.Add("  " + HelpSyntax.Format(command, Cyan, useColor));
@@ -305,7 +306,7 @@ internal static class Program
 	private const string CliSubscriber = "pits";
 	private static readonly string[] Commands =
 	[
-		"list", "ls", "seed", "add", "grep", "history", "export", "audit", "delete-property", "del-prop", "delete-item", "del", "maintain"
+		"list", "ls", "seed", "add", "get", "grep", "history", "export", "audit", "delete-property", "del-prop", "delete-item", "del", "maintain"
 	];
 	private static readonly object ActivePitsLock = new();
 	private static readonly HashSet<Pit> ActivePits = [];
@@ -317,7 +318,7 @@ internal static class Program
 	private static int Main(string[] args)
 	{
 		args = ReplaceOption(args, "--root", "--pitroot");
-		if (args.FirstOrDefault() is "put" or "set" or "get" or "delete" or "status" or "rename")
+		if (args.FirstOrDefault() is "put" or "set" or "delete" or "status" or "rename")
 		{
 			Console.Error.WriteLine($"Unknown command '{args[0]}'. See pits --help.");
 			return 2;
@@ -628,6 +629,7 @@ internal static class Program
 				"list" or "ls" => RunListCommand(args),
 				"seed" or "add" => seedOperation is null ? RunSeedCommand(args) : seedOperation(),
 				"export" => RunExportCommand(args),
+				"get" => RunGetCommand(args),
 				"grep" or "history" => RunQuery(command, args),
 				"audit" => RunAuditCommand(args),
 				"delete-property" or "del-prop" => RunDeletePropertyCommand(args),
@@ -653,6 +655,11 @@ internal static class Program
 		}
 		catch (ArgumentException ex)
 		{
+			if (command == "get")
+			{
+				Console.Error.WriteLine($"error: {ex.Message}");
+				return 1;
+			}
 			Messages.WriteError($"CLI Error: {ex.Message}");
 			Messages.WriteInfo($"Run 'pits {command} --help' for command usage.");
 			return 1;
@@ -846,6 +853,16 @@ internal static class Program
 		return RunMappedArguments(args);
 	}
 
+	private static RaiPath ResolveQueryRoot(string[] args)
+	{
+		var tenant = ParamValue(args, "-r", "--pitroot");
+		if (tenant is not null && IsExplicitLocalDirectory(tenant)) return new RaiPath(tenant);
+		var cloud = ParamValue(args, "-c", "--cloudprovider", "--cloud");
+		var provider = ResolveCloudProvider(cloud) ?? Messages.CloudProviderOptions().FirstOrDefault()
+			?? throw new ArgumentException(MissingConfigurationDiagnostic());
+		return ResolveCloudRoot(provider, tenant);
+	}
+
 	private static IEnumerable<PitFile> QueryFiles(string[] args, string? target)
 	{
 		if (target is not null && target.EndsWith(".pit", StringComparison.OrdinalIgnoreCase))
@@ -860,14 +877,8 @@ internal static class Program
 			root = new RaiPath(target);
 		else
 		{
-			if (tenant is not null && IsExplicitLocalDirectory(tenant)) root = new RaiPath(tenant);
-			else if (tenant is null && cloud is null && target is null or ".") root = new RaiPath(Environment.CurrentDirectory);
-			else
-			{
-				var provider = ResolveCloudProvider(cloud) ?? Messages.CloudProviderOptions().FirstOrDefault()
-					?? throw new ArgumentException(MissingConfigurationDiagnostic());
-				root = ResolveCloudRoot(provider, tenant);
-			}
+			root = tenant is null && cloud is null && target is null or "."
+				? new RaiPath(Environment.CurrentDirectory) : ResolveQueryRoot(args);
 			if (target is not null && target != ".") root /= target;
 		}
 		if (!root.Exists()) yield break;
@@ -879,6 +890,38 @@ internal static class Program
 			var file = new PitFile(directory, name);
 			if (file.Exists()) yield return file;
 		}
+	}
+
+	private static int RunGetCommand(string[] args)
+	{
+		var values = GlobalValueOptions.Concat(["--at", "--select"]).ToHashSet();
+		var allowed = values.Concat(GlobalSwitchOptions).Append("--with-deleted").ToHashSet();
+		var positional = ValidateCommandTokens(args, allowed, values);
+		if (positional.Count != 2 || positional.Any(string.IsNullOrWhiteSpace))
+			throw new ArgumentException("get requires <PitName> <ItemId>.");
+		var at = ParamValue(args, "--at") is { } timestamp ? ParseProjectionTimestamp(timestamp) : DateTimeOffset.MaxValue;
+		var selector = ParamValue(args, "--select");
+		var name = positional[0];
+		var file = new PitFile(ResolveQueryRoot(args) / name, name);
+		if (!file.Exists()) throw new ArgumentException($"Pit '{name}' does not exist.");
+		using var pit = new Pit(file.Path, subscriber: CliSubscriber, readOnly: true, unflagged: true);
+		JToken result = pit.GetAt(positional[1], at, withDeleted: HasOption(args, "--with-deleted"))
+			?? throw new ArgumentException($"No item '{positional[1]}' in '{name}' at the requested time.");
+		if (selector is not null)
+		{
+			if (string.IsNullOrWhiteSpace(selector)) throw new ArgumentException("--select requires a JSON path.");
+			try
+			{
+				result = result.SelectToken(selector, errorWhenNoMatch: true)
+					?? throw new ArgumentException($"No value matches '{selector}'.");
+			}
+			catch (JsonException ex)
+			{
+				throw new ArgumentException($"Invalid selection '{selector}': {ex.Message}", ex);
+			}
+		}
+		Console.WriteLine(result.ToString(Formatting.Indented));
+		return 0;
 	}
 
 	private static int RunQuery(string command, string[] args)
@@ -1352,6 +1395,12 @@ internal static class Program
 	{
 		var lines = command switch
 		{
+			"get" => new[] {
+				"Usage: pits get <PitName> <ItemId> [--at <ts>] [--select <path>] [--with-deleted]",
+				"Read one item as JSON. --at accepts an ISO-8601 timestamp with Z or a numeric offset.",
+				"--select returns one JSON value by path, e.g. .Email or .Contacts[0].Email.",
+				"--with-deleted includes an item deleted at the selected time."
+			},
 			"grep" => new[] { "Usage: pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json] [--jq <expr>]" },
 			"history" => new[] { "Usage: pits history <PitName> <ItemId> [--jq <expr>]" },
 			"seed" or "add" => new[]

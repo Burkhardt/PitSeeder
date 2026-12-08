@@ -22,6 +22,42 @@ public sealed class PointInTimeExportTests : IDisposable
 	public void Dispose() => Cleanup();
 
 	[Fact]
+	public void GetReturnsOneItemAndSelectsFromItsHistoricalProjection()
+	{
+		WriteHistoricalPit("Person",
+			Fragment("Max", T1, ("Contacts", new JArray(new JObject { ["Email"] = "old@example.org" }))),
+			Fragment("Max", T2, ("Contacts", new JArray(new JObject { ["Email"] = "new@example.org" }))),
+			DeletedFragment("Max", T3),
+			Fragment("Maxine", T1, ("Name", "Maxine"), ("Address", new JObject { ["Zip"] = "8001" })));
+
+		var snapshot = root.EnumerateFiles("*", recursive: true)
+			.ToDictionary(file => file.FullName, file => file.ReadAllBytes());
+		var atCutoff = RunPits("get", "Person", "Max", "--at", T2.ToString("O"),
+			"--select", ".Contacts[0].Email", "-r", root.FullPath);
+		Assert.Equal(0, atCutoff.exitCode);
+		Assert.Equal("\"new@example.org\"", atCutoff.output.Trim());
+		var current = RunPits("get", "Person", "Maxine", "-r", root.FullPath);
+		Assert.Equal(0, current.exitCode);
+		Assert.Equal("Maxine", (string?)CliOutputJson.Parse<JObject>(current.output)["Id"]);
+		foreach (var path in new[] { "Address.Zip", ".Address.Zip" })
+		{
+			var zip = RunPits("get", "Person", "Maxine", "--select", path, "-r", root.FullPath);
+			Assert.Equal(0, zip.exitCode);
+			Assert.Equal("\"8001\"", zip.output.Trim());
+		}
+		Assert.Equal(1, RunPits("get", "Person", "Max", "-r", root.FullPath).exitCode);
+		Assert.Equal(0, RunPits("get", "Person", "Max", "--with-deleted", "-r", root.FullPath).exitCode);
+		Assert.Equal(1, RunPits("get", "Person", "Ma", "-r", root.FullPath).exitCode);
+		Assert.Equal(1, RunPits("get", "Missing", "Max", "-r", root.FullPath).exitCode);
+		Assert.False((root / "Missing").Exists());
+		Assert.Equal(1, RunPits("get", "Person", "Maxine", "--select", ".Name[", "-r", root.FullPath).exitCode);
+		Assert.Equal(1, RunPits("get", "Person", "Maxine", "--at", "yesterday", "-r", root.FullPath).exitCode);
+		var files = root.EnumerateFiles("*", recursive: true).OrderBy(file => file.FullName).ToList();
+		Assert.Equal(snapshot.Keys.Order(), files.Select(file => file.FullName));
+		foreach (var file in files) Assert.Equal(snapshot[file.FullName], file.ReadAllBytes());
+	}
+
+	[Fact]
 	public void SinglePitJson_AtCutoff_UsesNativeHistoryAndEmitsEnvelope()
 	{
 		WriteHistoricalPit(
