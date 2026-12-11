@@ -23,11 +23,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 4.7.5
+## Latest Version 4.7.6
 
-Show the executing machine as "on <machine>" in the CLI banner. Size both decorative rules to the complete heading, including the hostname; preserve bold cyan styling and plain redirected output.
+PitSeeder 4.7.6 aligns with the coordinated RAIkeep release and requires an explicit TestDataCloud for pit fixtures, removing the legacy test-key fallback.
 
-Latest release notes: [PitSeeder 4.7.5 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#475).
+Latest release notes: [PitSeeder 4.7.6 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#476).
 
 ## Previous Versions
 

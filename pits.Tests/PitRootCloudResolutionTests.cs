@@ -6,17 +6,17 @@ namespace PitSeeder.Tests;
 public class PitRootCloudResolutionTests
 {
 	[Theory]
-	[InlineData("Dropbox", "RAIkeep.Test.Cli", "RAIkeep.Test.Cli")]
-	[InlineData("Dropbox", "RAIkeep.Test.Cli/", "RAIkeep.Test.Cli")]
-	[InlineData("Dropbox", "/RAIkeep.Test.Cli", "RAIkeep.Test.Cli")]
-	[InlineData("OneDrive", "AIA", "AIA")]
-	[InlineData("OneDrive", "AfricaStage", "AfricaStage")]
-	public void Help_WithExplicitCloud_ResolvesPitRootUnderConfiguredCloudRoot(string provider, string pitRootArgument, string tenant)
+	[InlineData("RAIkeep.Test.Cli", "RAIkeep.Test.Cli")]
+	[InlineData("RAIkeep.Test.Cli/", "RAIkeep.Test.Cli")]
+	[InlineData("/RAIkeep.Test.Cli", "RAIkeep.Test.Cli")]
+	[InlineData("AIA", "AIA")]
+	[InlineData("AfricaStage", "AfricaStage")]
+	public void Help_WithExplicitCloud_ResolvesPitRootUnderConfiguredCloudRoot(string pitRootArgument, string tenant)
 	{
-		var cloudRoot = (string?)Os.Config?.Cloud?[provider];
-		Assert.False(string.IsNullOrWhiteSpace(cloudRoot), $"This test requires Os.Config.Cloud.{provider} to be configured.");
-
-		var expectedPitRoot = (new RaiPath(cloudRoot) / tenant).FullPath;
+		var provider = Os.TestDataCloud;
+		if (provider is null || !Os.CloudRoot(provider).Exists())
+			Assert.Skip("Requires an available TestDataCloud.");
+		var expectedPitRoot = (Os.CloudRoot(provider) / tenant).FullPath;
 
 		var (exitCode, output) = InvokePitsMain("-h", "-c", provider, "-r", pitRootArgument);
 
