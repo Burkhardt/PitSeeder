@@ -23,11 +23,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 4.7.6
+## Latest Version 4.7.7
 
-PitSeeder 4.7.6 aligns with the coordinated RAIkeep release and requires an explicit TestDataCloud for pit fixtures, removing the legacy test-key fallback.
+PitSeeder 4.7.7 updates the C# language service cache, project references, analyzer configuration, and project capabilities for the synchronized RAIkeep 4.7.7 release line.
 
-Latest release notes: [PitSeeder 4.7.6 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#476).
+Latest release notes: [PitSeeder 4.7.7 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#477).
 
 ## Previous Versions
 
