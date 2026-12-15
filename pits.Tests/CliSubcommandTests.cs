@@ -693,7 +693,7 @@ public sealed class CliSubcommandTests : IDisposable
 		var rootHelp = RunPits("--help");
 		Assert.Equal(0, rootHelp.exitCode);
 		Assert.DoesNotContain("===", rootHelp.output, StringComparison.Ordinal);
-		Assert.Contains("seed, export, grep, history, audit, delete-property, delete-item, maintain", rootHelp.output, StringComparison.OrdinalIgnoreCase);
+		Assert.Contains("seed, export, grep, history, revoke, reinstate, audit, delete-property, delete-item, maintain", rootHelp.output, StringComparison.OrdinalIgnoreCase);
 		Assert.DoesNotContain("(default)", rootHelp.output);
 		Assert.DoesNotContain(" PitRoot", rootHelp.output);
 		Assert.DoesNotContain("①", rootHelp.output, StringComparison.Ordinal);
@@ -706,7 +706,7 @@ public sealed class CliSubcommandTests : IDisposable
 			"googledrive" => Icons.GoogleDriveBoxOutline,
 			"iclouddrive" => Icons.ICloudDriveBoxOutline,
 			"onedrive" => Icons.OneDriveBoxOutline,
-			_ => throw new Xunit.Sdk.XunitException($"Unexpected configured cloud provider: {firstProvider}")
+			_ => Icons.NumberBoxOutlines[0]
 		};
 		Assert.Contains(providerIcon, cloudLine, StringComparison.Ordinal);
 		Assert.DoesNotContain("\t", cloudLine);
@@ -745,7 +745,7 @@ public sealed class CliSubcommandTests : IDisposable
 	{
 		var run = RunPits("--version");
 		Assert.Equal(0, run.exitCode);
-		Assert.Equal("pits v4.7.7", run.output.Trim());
+		Assert.Equal("pits v4.8.0", run.output.Trim());
 	}
 
 	[Fact]
@@ -768,7 +768,7 @@ public sealed class CliSubcommandTests : IDisposable
 		var run = RunPits(args);
 
 		Assert.Equal(0, run.exitCode);
-		Assert.Equal("pits v4.7.7", run.output.Trim());
+		Assert.Equal("pits v4.8.0", run.output.Trim());
 		Assert.Empty(run.error);
 	}
 

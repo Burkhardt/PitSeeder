@@ -62,9 +62,11 @@ public static class Messages
 	private const string Green = "32";
 	private static readonly string[] CommandHelp =
 	[
-		"pits get (<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted]",
+		"pits get (<PitName> [<ItemId>]|--wwwa) [--where <predicate>] [--select <paths>] [--at <ts>] [--with-deleted] [--without <RevisionId>] [--json]",
 		"pits grep <pattern> [<target>] [-i] [-e] [-p <property>] [--at <ts>] [--with-deleted] [--json]",
-		"pits history <PitName> <ItemId>",
+		"pits history <PitName> <ItemId> [--revisions] [--json]",
+		"pits revoke <PitName> <ItemId> <RevisionId> --reason <text> [--json]",
+		"pits reinstate <PitName> <ItemId> <RevisionId> --reason <text> [--json]",
 		"pits list -r <tenant|path> [-c <cloud>] [-a|--all] [-l|--long]",
 		"pits seed <PitName> --source <file|-> [-x|--id-exists|--patch] (alias: add)",
 		"pits export (<PitName>|--wwwa) (--out-dir <dir>|--json) [--at <ISO-8601 timestamp>]",
@@ -120,7 +122,7 @@ public static class Messages
 		var lines = new List<string>
 		{
 			FormatRow(new("Commands:", Icons.Info,
-				"list, get, seed, export, grep, history, audit, delete-property, delete-item, maintain"))
+				"list, get, seed, export, grep, history, revoke, reinstate, audit, delete-property, delete-item, maintain"))
 		};
 		foreach (var command in CommandHelp)
 			lines.Add("  " + HelpSyntax.Format(command, Cyan, useColor));
@@ -306,7 +308,7 @@ internal static class Program
 	private const string CliSubscriber = "pits";
 	private static readonly string[] Commands =
 	[
-		"list", "ls", "seed", "add", "get", "grep", "history", "export", "audit", "delete-property", "del-prop", "delete-item", "del", "maintain"
+		"list", "ls", "seed", "add", "get", "grep", "history", "revoke", "reinstate", "export", "audit", "delete-property", "del-prop", "delete-item", "del", "maintain"
 	];
 	private static readonly object ActivePitsLock = new();
 	private static readonly HashSet<Pit> ActivePits = [];
@@ -629,6 +631,7 @@ internal static class Program
 				"list" or "ls" => RunListCommand(args),
 				"seed" or "add" => seedOperation is null ? RunSeedCommand(args) : seedOperation(),
 				"export" => RunExportCommand(args),
+				"revoke" or "reinstate" => RunDecision(command, args),
 				"get" => RunGetCommand(args),
 				"grep" or "history" => RunQuery(command, args),
 				"audit" => RunAuditCommand(args),
@@ -655,7 +658,7 @@ internal static class Program
 		}
 		catch (ArgumentException ex)
 		{
-			if (command == "get")
+			if (command is "get" or "revoke" or "reinstate")
 			{
 				Console.Error.WriteLine($"error: {ex.Message}");
 				return 1;
@@ -892,12 +895,29 @@ internal static class Program
 		}
 	}
 
+	private static int RunDecision(string command, string[] args)
+	{
+		RequireExplicitMutationLocation(args, command);
+		var values = GlobalValueOptions.Concat(["--reason"]).ToHashSet();
+		var parts = ValidateCommandTokens(args, values.Concat(GlobalSwitchOptions).Append("--json").ToHashSet(), values);
+		var reason = ParamValue(args, "--reason");
+		if (parts.Count != 3 || string.IsNullOrWhiteSpace(reason))
+			throw new ArgumentException("Specify PitName, ItemId, RevisionId and --reason.");
+		var file = new PitFile(ResolveQueryRoot(args) / parts[0], parts[0]);
+		if (!file.Exists()) throw new ArgumentException("Pit does not exist.");
+		using var pit = new Pit(file, subscriber: CliSubscriber, readOnly: false);
+		Console.WriteLine(command == "revoke" ? pit.Revoke(parts[1], parts[2], reason) : pit.Reinstate(parts[1], parts[2], reason));
+		return 0;
+	}
+
 	private static int RunGetCommand(string[] args)
 	{
-		var values = GlobalValueOptions.Concat(["--at", "--where", "--select"]).ToHashSet();
-		var allowed = values.Concat(GlobalSwitchOptions).Concat(["--with-deleted", "--wwwa"]).ToHashSet();
+		var values = GlobalValueOptions.Concat(["--at", "--where", "--select", "--without"]).ToHashSet();
+		var allowed = values.Concat(GlobalSwitchOptions).Concat(["--with-deleted", "--wwwa", "--json"]).ToHashSet();
 		var positional = ValidateCommandTokens(args, allowed, values);
 		var wwwa = HasOption(args, "--wwwa");
+		var without = args.Select((arg, i) => (arg, i)).Where(x => x.arg == "--without").Select(x => args[x.i + 1]).ToArray();
+		if (wwwa && without.Length != 0) throw new ArgumentException("--without requires one named pit.");
 		if (wwwa ? positional.Count != 0 : positional.Count is < 1 or > 2)
 			throw new ArgumentException("get requires <PitName> [<ItemId>] or --wwwa.");
 		var id = positional.ElementAtOrDefault(1);
@@ -919,9 +939,10 @@ internal static class Program
 				throw new ArgumentException($"Pit '{name}' does not exist.");
 			}
 			using var pit = new Pit(file.Path, subscriber: CliSubscriber, readOnly: true, unflagged: true);
+			var preview = without.Length == 0 ? null : pit.Preview(without, id, at, includeDeleted);
 			JObject? Project(string key)
 			{
-				var item = pit.GetAt(key, at, includeDeleted);
+				var item = preview == null ? pit.GetAt(key, at, includeDeleted) : preview.GetValueOrDefault(key);
 				if (item is null) return null;
 				return new JObject(item) { ["Modified"] = item.Modified.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) };
 			}
@@ -942,7 +963,8 @@ internal static class Program
 		var history = command == "history";
 		var values = GlobalValueOptions.Concat(history ? Array.Empty<string>() : new[] { "-p", "--property", "--at" }).ToHashSet();
 		var allowed = values.Concat(GlobalSwitchOptions).ToHashSet();
-		if (!history) allowed.UnionWith(["-i", "--ignore-case", "-e", "--regex", "--with-deleted", "--json"]);
+		if (history) allowed.UnionWith(["--revisions", "--json"]);
+		else allowed.UnionWith(["-i", "--ignore-case", "-e", "--regex", "--with-deleted", "--json"]);
 		var positional = ValidateCommandTokens(args, allowed, values);
 		if (positional.Count is < 1 or > 2 || history && positional.Count != 2)
 			throw new ArgumentException(history ? "history requires <PitName> <ItemId>." : "grep requires <pattern> [<target>].");
@@ -963,7 +985,12 @@ internal static class Program
 			{
 				if (!pit.HistoricItems.TryGetValue(positional[1], out var fragments))
 					throw new ArgumentException($"No history for '{positional[1]}' in '{file.Name}'.");
-				foreach (var fragment in fragments.History) result.Add(fragment.DeepClone());
+				if (HasOption(args, "--revisions"))
+				{
+					Console.WriteLine(Revisions.Audit(fragments));
+					return 0;
+				}
+				foreach (var fragment in fragments.History.Where(row => !Revisions.IsDecision(row))) result.Add(fragment.DeepClone());
 				continue;
 			}
 			foreach (var id in pit.HistoricItems.Keys.Order(StringComparer.Ordinal))
@@ -1415,7 +1442,9 @@ internal static class Program
 				Option("--where <predicate>", "Filter items, e.g. Address.Zip == '8001'"),
 				Option("--select <paths>", "Select a value or comma-separated fields, e.g. Id,Address.Zip"),
 				Option("--at <timestamp>", "Read at an offset-explicit ISO-8601 timestamp"),
-				Option("--with-deleted", "Include tombstoned items")
+				Option("--with-deleted", "Include tombstoned items"),
+				Option("--without <RevisionId>", "Exclude one business revision, repeatable"),
+				Option("--json", "Write JSON to stdout")
 			],
 			"grep" =>
 			[
@@ -1438,7 +1467,22 @@ internal static class Program
 				Text("Dump immutable fragment history for an entity."),
 				Text("Arguments:"),
 				Argument("PitName", "Pit name or file path"),
-				Argument("ItemId", "Entity ID")
+				Argument("ItemId", "Entity ID"),
+				Text("Options:"),
+				Option("--revisions", "Include revision IDs, status and decisions"),
+				Option("--json", "Write JSON to stdout")
+			],
+			"revoke" or "reinstate" =>
+			[
+				Text($"Usage: pits {command} <PitName> <ItemId> <RevisionId> --reason <text> [options]"),
+				Text("Record a whole-revision decision."),
+				Text("Arguments:"),
+				Argument("PitName", "Pit name"),
+				Argument("ItemId", "Entity ID"),
+				Argument("RevisionId", "Full ID from history --revisions"),
+				Text("Options:"),
+				Option("--reason <text>", "Required explanation"),
+				Option("--json", "Write JSON to stdout")
 			],
 			"list" or "ls" =>
 			[
