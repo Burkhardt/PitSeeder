@@ -772,6 +772,36 @@ public sealed class CliSubcommandTests : IDisposable
 		Assert.Empty(run.error);
 	}
 
+	[Fact]
+	public void Cr102LocalCliDistinguishesRepeatMissingAndEmpty()
+	{
+		var source = new TextFile(root, "drivers", "json")
+		{
+			Lines = ["""[{"Id":"A","Name":"Max"}]"""], Changed = true
+		};
+		source.Save();
+		string Run(int expected, params string[] args)
+		{
+			var result = RunPits([.. args, "-n", "-r", root.FullPath]);
+			Assert.True(result.exitCode == expected, $"{string.Join(" ", args)}: {result.output} {result.error}");
+			return result.output;
+		}
+		Assert.Contains("1 written, 0 unchanged", Run(0, "seed", "Driver", "-s", source.FullName));
+		Assert.Contains("0 written, 1 unchanged", Run(0, "seed", "Driver", "-s", source.FullName));
+		Assert.Equal("Max", CliOutputJson.Parse<JToken>(Run(0, "get", "Driver", "A", "--select", "Name")).Value<string>());
+		Run(1, "grep", "Max", "Missing", "--json");
+		Assert.Empty(CliOutputJson.Parse<JArray>(Run(0, "grep", "Absent", "Driver", "--json")));
+		Run(1, "list", "--json");
+		var listing = Run(0, "list", "-al");
+		Assert.Contains("local directory", listing);
+		Assert.Contains("Driver", listing);
+		Assert.Contains("KB", listing);
+		Run(1, "get", "Driver", "A", "--where", "Name == 'Max'");
+		Assert.Single(CliOutputJson.Parse<JArray>(Run(0, "history", "Driver", "A", "--json")));
+		Assert.Contains("Deleted item 'A'", Run(0, "del", "Driver", "A"));
+		Assert.Empty(CliOutputJson.Parse<JArray>(Run(0, "get", "Driver", "--json")));
+	}
+
 	private void CreatePit()
 	{
 		var source = new TextFile(root, "legacy-person", "json5")
