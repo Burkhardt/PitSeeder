@@ -509,7 +509,7 @@ internal static class Program
 			}
 			#endregion
 			#region LOGGING & HELP
-			if (Messages.Banner)
+			if (Messages.Banner && (!json || showHelp))
 				Messages.WriteBanner($"{Icons.Info} Pit Seeder CLI ({GetVersion()})");
 			if (hasExecutionIntent)
 			{
@@ -1506,7 +1506,7 @@ internal static class Program
 				Option("-s, --source <file>", "Source file for import (JSON or JSON5)"),
 				Option("-x, --id-exists", "seed only: require every ID to exist in living state"),
 				Option("--patch", "Alias for --id-exists"),
-				Option("--wwwa", "Seed the four WWWA pits from a source directory.")
+				Option("--wwwa", "Seed the four WWWA pits from a directory. Requires ordinary seed without --patch.")
 			],
 			"delete-item" or "del" =>
 			[
