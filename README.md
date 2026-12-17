@@ -23,11 +23,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 4.8.0
+## Latest Version 4.9.0
 
-PitSeeder 4.8.0 adds revision revocation and reinstatement decisions, plus `get --without` preview exclusions and `history --revisions` output. CLI version is now `pits v4.8.0`.
+Coordinated 4.9.0 release; public behavior is aligned with the synchronized platform.
 
-Latest release notes: [PitSeeder 4.8.0 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#480).
+Latest release notes: [PitSeeder 4.9.0 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v4.x/PitSeeder_RELEASE_NOTES_4.x.md#490).
 
 ## Previous Versions
 
