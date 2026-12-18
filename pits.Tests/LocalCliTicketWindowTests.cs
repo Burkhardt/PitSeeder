@@ -11,8 +11,7 @@ public sealed class LocalCliTicketWindowTests : IDisposable
 	public LocalCliTicketWindowTests()
 	{
 		originalDuration = MasterFlagFile.TicketDuration;
-		root = Os.TempDir / "RAIkeep" / "pitseeder-tests" / "local-cli-ticket-window";
-		Cleanup();
+		root = Os.TempDir / "RAIkeep" / "pitseeder-tests" / $"local-cli-ticket-window-{Guid.NewGuid():N}";
 		root.mkdir();
 	}
 

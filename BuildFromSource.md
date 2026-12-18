@@ -156,7 +156,7 @@ That produces one main executable plus, depending on settings, a `.pdb` file for
 Typical output folder pattern:
 
 ```text
-pits/bin/Release/net10.0/<rid>/publish/
+pits/bin/Release/net11.0/<rid>/publish/
 ```
 
 Common runtime identifiers:
@@ -203,8 +203,8 @@ dotnet publish pits/pits.csproj -c Release -r osx-arm64 --self-contained true /p
 If you prefer to deploy manually:
 
 ```bash
-sudo cp pits/bin/Release/net10.0/osx-arm64/publish/pits /usr/local/bin/
-sudo cp pits/bin/Release/net10.0/osx-arm64/publish/pits.pdb /usr/local/bin/
+sudo cp pits/bin/Release/net11.0/osx-arm64/publish/pits /usr/local/bin/
+sudo cp pits/bin/Release/net11.0/osx-arm64/publish/pits.pdb /usr/local/bin/
 ```
 
 Verify:
@@ -243,16 +243,16 @@ On Ubuntu, `/usr/local/bin` is also a reasonable system-wide install location.
 This repository does not currently contain an automatic Linux deploy target, so copy the files manually:
 
 ```bash
-sudo cp pits/bin/Release/net10.0/linux-x64/publish/pits /usr/local/bin/
-sudo cp pits/bin/Release/net10.0/linux-x64/publish/pits.pdb /usr/local/bin/
+sudo cp pits/bin/Release/net11.0/linux-x64/publish/pits /usr/local/bin/
+sudo cp pits/bin/Release/net11.0/linux-x64/publish/pits.pdb /usr/local/bin/
 sudo chmod 755 /usr/local/bin/pits
 ```
 
 If you are deploying to a remote Ubuntu host such as `Mzansi`, copy the published files to your home directory first:
 
 ```bash
-scp pits/bin/Release/net10.0/linux-x64/publish/pits Mzansi:~/pitseeder/linux-x64-publish/
-scp pits/bin/Release/net10.0/linux-x64/publish/pits.pdb Mzansi:~/pitseeder/linux-x64-publish/
+scp pits/bin/Release/net11.0/linux-x64/publish/pits Mzansi:~/pitseeder/linux-x64-publish/
+scp pits/bin/Release/net11.0/linux-x64/publish/pits.pdb Mzansi:~/pitseeder/linux-x64-publish/
 ```
 
 Then log into the target machine and install from there:
@@ -328,8 +328,8 @@ Create the target directory and copy the published files:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "C:\Program Files\PitSeeder" | Out-Null
-Copy-Item "pits\bin\Release\net10.0\win-x64\publish\pits.exe" "C:\Program Files\PitSeeder\"
-Copy-Item "pits\bin\Release\net10.0\win-x64\publish\pits.pdb" "C:\Program Files\PitSeeder\"
+Copy-Item "pits\bin\Release\net11.0\win-x64\publish\pits.exe" "C:\Program Files\PitSeeder\"
+Copy-Item "pits\bin\Release\net11.0\win-x64\publish\pits.pdb" "C:\Program Files\PitSeeder\"
 ```
 
 Add that directory to `PATH` if it is not already there.
