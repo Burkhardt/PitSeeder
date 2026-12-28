@@ -23,11 +23,11 @@ not against the projected state. A sparse patch matching projected values may
 therefore still append a fragment; distributed ordering and tombstones are preserved.
 
 
-## Latest Version 5.1.3
+## Latest Version 5.2.0
 
-Coordinated 5.1.3 release; public behavior is aligned with the synchronized platform.
+Coordinated 5.2.0 release; public behavior is aligned with the synchronized platform.
 
-Latest release notes: [PitSeeder 5.1.3 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v5.x/PitSeeder_RELEASE_NOTES_5.x.md#513).
+Latest release notes: [PitSeeder 5.2.0 release notes](https://github.com/Burkhardt/RAIkeep/blob/main/doc/releases/v5.x/PitSeeder_RELEASE_NOTES_5.x.md#520).
 
 ## Previous Versions
 
