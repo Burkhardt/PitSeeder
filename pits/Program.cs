@@ -1688,6 +1688,11 @@ internal static class Program
 	}
 	private static void SeedPayload(string payload, string sourceName, PitFile pitFile, bool requireExisting)
 	{
+		SeedValidated(ValidateSeed(payload, sourceName), pitFile, requireExisting);
+	}
+
+	private static JArray ValidateSeed(string payload, string sourceName)
+	{
 		var root = ParseSeedPayload(payload, sourceName);
 		var shapeDiagnostic =
 			$"Source '{sourceName}' must be a JSON array of entities, a single entity object " +
@@ -1710,6 +1715,11 @@ internal static class Program
 					$"Source '{sourceName}' contains an entity without a non-empty string 'Id'.");
 			PitItem.ValidateClientPayload(itemObject);
 		}
+		return itemsArray;
+	}
+
+	private static void SeedValidated(JArray itemsArray, PitFile pitFile, bool requireExisting)
+	{
 		if (requireExisting)
 			ValidateStrictPatchTargets(pitFile, itemsArray);
 
@@ -1815,14 +1825,13 @@ internal static class Program
 	private static int RunBulkSeed(RaiPath sourceDir, RaiPath pitRoot)
 	{
 		Messages.WriteInfo($"{Icons.Info} Initiating WWWA Bulk Seed from: {sourceDir.Path}");
-		foreach (var name in Messages.WwwaFiles)
+		var batches = Messages.WwwaFiles.Select(name =>
 		{
-			var sourceFile = new TextFile(sourceDir, name, ext: "json5");
-			var targetPitFile = new PitFile(pitRoot / name, name);
-			Messages.WriteDebug($"SeedPit({sourceFile.FullName}, {targetPitFile.FullName})...");
-			SeedPit(sourceFile, targetPitFile);
-			Messages.WriteDebug($"SeedPit({sourceFile.FullName}, {targetPitFile.FullName}) completed.");
-		}
+			var source = new TextFile(sourceDir, name, ext: "json5");
+			return (name, rows: ValidateSeed(source.ReadAllText(), source.FullName));
+		}).ToArray();
+		foreach (var (name, rows) in batches)
+			SeedValidated(rows, new PitFile(pitRoot / name, name), false);
 		Messages.WriteSuccess($"{Icons.Success} WWWA bulk seeding complete. Data saved to {pitRoot.Path}");
 		return 0;
 	}

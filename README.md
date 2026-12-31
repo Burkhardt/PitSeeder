@@ -494,3 +494,12 @@ See [BuildFromSource.md](https://github.com/Burkhardt/PitSeeder/blob/main/BuildF
 ## License
 
 This project is licensed under the Apache 2.0 license. See [LICENSE](LICENSE).
+
+## Sparse changes and explicit deletion
+
+A patch merges objects recursively. Assigning a property replaces that value,
+including its nested fields. An empty list replaces the previous list.
+Omit unchanged keys. A null property rejects the change. Delete a property
+explicitly on the live item or use the CLI `delete-property` command.
+
+See the [migration examples and history contract](https://github.com/Burkhardt/RAIkeep/blob/main/doc/DECISION_CR124_Explicit_Deletion_and_Migration.md).
