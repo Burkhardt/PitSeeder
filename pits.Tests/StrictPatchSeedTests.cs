@@ -75,7 +75,7 @@ public sealed class StrictPatchSeedTests : IDisposable
 		Assert.Contains("Entity 'Ghost99' does not exist", run.error, StringComparison.Ordinal);
 		Assert.Equal(before, SnapshotPitDirectory());
 		var alice = Assert.Single(Export());
-		Assert.Null(alice["Note"]);
+		Assert.Equal("", alice["Note"]?.Value<string>());
 	}
 
 	[Fact]
